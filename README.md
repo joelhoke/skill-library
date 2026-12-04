@@ -21,11 +21,12 @@ The script builds the app and command-line helper, generates the icon, and signs
 ## Use
 
 1. Scan personal skills and project folders, or import a complete skill folder.
-2. Review instructions, supporting files, provenance, dependencies, and validation results.
-3. Edit a skill to create a library revision without modifying the source project.
-4. Create a starter kit with pinned skill revisions and optional starter files.
-5. Preview changes for a new or existing project, resolve conflicts, and apply.
-6. Check installed revisions or roll back a preparation while preserving subsequent user edits.
+2. Search any section using its search bar or **⌘F**. Use several words to narrow results; clear with the × button or Escape. Library search includes descriptions, categories, origins, status, sources, and dependencies; kits include skill names, and projects include folder paths and status.
+3. Review instructions, supporting files, provenance, dependencies, and validation results.
+4. Edit a skill to create a library revision without modifying the source project.
+5. Create a starter kit with pinned skill revisions and optional starter files.
+6. Preview changes for a new or existing project, resolve conflicts, and apply.
+7. Check installed revisions or roll back a preparation while preserving subsequent user edits.
 
 The **Recovered drafts** section provides a companion Codex recovery skill. Codex can inspect accessible task history or supplied exports and produce reviewable import packages. See [the recovery skill](RecoverySkill/SKILL.md) and [package format](RecoverySkill/references/package-format.md).
 

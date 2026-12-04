@@ -13,6 +13,7 @@ struct ContentView: View {
     @EnvironmentObject var model: AppModel
     @State private var section: Section = .library
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
     @State private var category = "All categories"
     @State private var selected: String?
     @State private var showHidden = false
@@ -24,8 +25,49 @@ struct ContentView: View {
         model.catalog.skills.filter {
             (showHidden || !$0.hidden) && (section != .drafts || $0.isRecovered && $0.status != .ready)
             && (category == "All categories" || $0.category == category)
-            && (query.isEmpty || ([$0.name, $0.summary, $0.category, $0.origin.rawValue, $0.status.rawValue] + $0.sources.map(\.location) + $0.dependencies).joined(separator: " ").localizedCaseInsensitiveContains(query))
+            && LibrarySearch.matches(query, fields: [$0.name, $0.summary, $0.category, $0.origin.rawValue, $0.status.rawValue] + $0.sources.map(\.location) + $0.dependencies)
         }.sorted { $0.name < $1.name }
+    }
+    var filteredKits: [StarterKit] {
+        model.catalog.kits.filter { kit in
+            LibrarySearch.matches(query, fields: [kit.name] + kit.skills.compactMap { pin in
+                model.catalog.skills.first { $0.id == pin.skillID }?.name
+            })
+        }
+    }
+    var filteredProjects: [SkillCore.Transaction] {
+        model.transactions.filter { LibrarySearch.matches(query, fields: [$0.root, $0.state]) }
+    }
+    var hasSearch: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var searchPrompt: String {
+        switch section {
+        case .library, .drafts: "Search skills, sources, or dependencies"
+        case .kits: "Search kits or included skill names"
+        case .projects: "Search project names, folders, or status"
+        }
+    }
+    var searchBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass").foregroundStyle(accent)
+            TextField(searchPrompt, text: $query)
+                .textFieldStyle(.plain).focused($searchFocused)
+                .accessibilityLabel("Search \(section.rawValue)")
+                .onExitCommand { query = "" }
+            if !query.isEmpty {
+                Button { query = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
+                    .accessibilityLabel("Clear search")
+            }
+            Text("⌘F").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+        }.padding(14).background(.background, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(searchFocused ? accent : Color.primary.opacity(0.15), lineWidth: searchFocused ? 2 : 1))
+            .padding(.horizontal, 26).padding(.bottom, 12)
+    }
+    var noMatches: some View {
+        VStack {
+            emptyState("No matches", "Try different words or clear your search and filters.", icon: "magnifyingglass")
+            Button("Clear search & filters") { query = ""; category = "All categories"; showHidden = false; searchFocused = true }
+        }.padding(.bottom, 24)
     }
     var body: some View {
         NavigationSplitView {
@@ -60,19 +102,22 @@ struct ContentView: View {
                 if let notice = model.notice {
                     HStack { Image(systemName: "checkmark.circle").foregroundStyle(accent); Text(notice).font(.callout); Spacer(); Button { model.notice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain) }.padding(12).background(accent.opacity(0.08)).padding(.horizontal, 26).padding(.bottom, 12)
                 }
+                searchBar
                 if section == .library || section == .drafts {
                     HStack(spacing: 12) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("Search skills, sources, or dependencies", text: $query).textFieldStyle(.plain)
                         Picker("Category", selection: $category) { Text("All categories").tag("All categories"); ForEach(Array(Set(model.catalog.skills.map(\.category))).sorted(), id: \.self) { Text($0).tag($0) } }.labelsHidden().frame(width: 170)
                         Toggle("Hidden", isOn: $showHidden).toggleStyle(.checkbox)
+                        Spacer()
                         Menu { Button("Scan default folders") { model.scan() }; Button("Scan another folder…") { if let folder = model.chooseFolder(title: "Scan for skills") { model.scan(folder) } }; Button("Import skill or recovery package…") { model.importFolder() } } label: { Label("Add skills", systemImage: "plus") }
                     }.padding(14).background(.background).clipShape(RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 26)
                     HSplitView {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 16) {
                                 HStack { metric("SKILLS", "\(filtered.count)"); metric("READY", "\(filtered.filter { $0.status == .ready }.count)"); metric("TO REVIEW", "\(filtered.filter { $0.status != .ready }.count)") }.padding(.vertical, 10)
-                                if filtered.isEmpty { emptyState("No skills here yet", "Import a skill folder, scan your projects, or recover workflows with Codex.", icon: "books.vertical") }
+                                if filtered.isEmpty {
+                                    if hasSearch || category != "All categories" { noMatches }
+                                    else { emptyState("No skills here yet", "Import a skill folder, scan your projects, or recover workflows with Codex.", icon: "books.vertical") }
+                                }
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 14)], spacing: 14) {
                                     ForEach(filtered) { skill in
                                         Button { selected = skill.id } label: { SkillCard(skill: skill, selected: selected == skill.id) }.buttonStyle(.plain)
@@ -87,6 +132,12 @@ struct ContentView: View {
                 } else if section == .kits { kitsView } else { projectsView }
             }.background(Color(nsColor: .windowBackgroundColor))
         }
+        .toolbar {
+            Button { searchFocused = true } label: { Label("Search", systemImage: "magnifyingglass") }
+                .keyboardShortcut("f", modifiers: .command).help("Search this section (⌘F)")
+        }
+        .onChange(of: query) { _, _ in selected = nil }
+        .onChange(of: section) { _, _ in selected = nil }
         .tint(accent)
         .disabled(model.busy || model.library == nil)
         .overlay { if model.busy { VStack(spacing: 14) { ProgressView(); Text("Finding and importing skills…").font(.headline); Text("Your original folders stay in place.").foregroundStyle(.secondary) }.padding(36).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)) } }
@@ -110,8 +161,10 @@ struct ContentView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack { Text("Pin a skill revision so your next project starts consistently.").foregroundStyle(.secondary); Spacer(); Button("New starter kit", systemImage: "plus") { editingKit = nil; kitEditor = true } }
-                if model.catalog.kits.isEmpty { emptyState("Your next project starts here", "Build a kit from reviewed skills. Add optional starter files for documents, code, or other work.", icon: "shippingbox") }
-                ForEach(model.catalog.kits) { kit in
+                if model.catalog.kits.isEmpty && !hasSearch { emptyState("Your next project starts here", "Build a kit from reviewed skills. Add optional starter files for documents, code, or other work.", icon: "shippingbox") }
+                if hasSearch { Text("\(filteredKits.count) matching kits").font(.caption).foregroundStyle(.secondary) }
+                if filteredKits.isEmpty && hasSearch { noMatches }
+                ForEach(filteredKits) { kit in
                     HStack(alignment: .top, spacing: 18) {
                         Image(systemName: "shippingbox.fill").font(.title).foregroundStyle(accent).frame(width: 46, height: 46).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                         VStack(alignment: .leading, spacing: 8) {
@@ -128,8 +181,10 @@ struct ContentView: View {
     var projectsView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if model.transactions.isEmpty { emptyState("No prepared projects yet", "Choose skills or a starter kit, then preview every file before applying.", icon: "folder.badge.plus") }
-                ForEach(model.transactions) { transaction in ProjectCard(transaction: transaction).environmentObject(model) }
+                if model.transactions.isEmpty && !hasSearch { emptyState("No prepared projects yet", "Choose skills or a starter kit, then preview every file before applying.", icon: "folder.badge.plus") }
+                if hasSearch { Text("\(filteredProjects.count) matching preparations").font(.caption).foregroundStyle(.secondary) }
+                if filteredProjects.isEmpty && hasSearch { noMatches }
+                ForEach(filteredProjects) { transaction in ProjectCard(transaction: transaction).environmentObject(model) }
             }.padding(26)
         }
     }
